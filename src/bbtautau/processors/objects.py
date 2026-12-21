@@ -215,11 +215,11 @@ def good_electrons(events, leptons: ElectronArray, year: str):
 
     # baseline kinematic selection
     lsel = (
-        leptons.mvaNoIso_WP90
-        & (leptons.pt > 20)
+        (leptons.cutBased_HEEP or leptons.cutBased >= 4)
+        & (leptons.pt > 24)
         & (abs(leptons.eta) < 2.5)
         & (abs(leptons.dz) < 0.2)
-        & (abs(leptons.dxy) < 0.045)
+        & (abs(leptons.dxy) < 0.05)
     )
     leptons = leptons[lsel]
 
@@ -291,7 +291,7 @@ def good_muons(events, leptons: MuonArray, year: str):
         & (leptons.pt > 20)
         & (abs(leptons.eta) < 2.4)
         & (abs(leptons.dz) < 0.2)
-        & (abs(leptons.dxy) < 0.045)
+        & (abs(leptons.dxy) < 0.05)
     )
     leptons = leptons[lsel]
 
