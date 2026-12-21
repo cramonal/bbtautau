@@ -18,11 +18,14 @@ from boostedhh import hh_vars
 from boostedhh.processors import SkimmerABC, utils
 from boostedhh.processors.corrections import (
     JECs,
-    add_pileup_weight,
+    add_pileup_weight_update,
     add_ps_weight,
+    get_electron_scale_smearing,
     get_jetveto_event,
+    get_muon_scale_smearing,
     get_pdf_weights,
     get_scale_weights,
+    get_tau_tes,
 )
 from boostedhh.processors.utils import (
     P4,
@@ -42,7 +45,17 @@ gen_selection_dict = {
     #"HHto4B": GenSelection.gen_selection_HH4b,
     #"HHto2B2Tau": GenSelection.gen_selection_HHbbtautau,
     "DYto2Tau": GenSelection.gen_selection_Ztautau,
-    "DYto2L": GenSelection.gen_selection_Zll
+    "DYto2L": GenSelection.gen_selection_Zll,  # inclusive dilepton (2022/2023)
+    "DYto2E": GenSelection.gen_selection_Zll,  # split ee/mumu naming (2024)
+    "DYto2Mu": GenSelection.gen_selection_Zll,
+    # single-Higgs H->tautau production modes
+    "To2TauUncorrelatedDecay": GenSelection.gen_selection_Htautau,
+    "to2TauUncorrelatedDecay": GenSelection.gen_selection_Htautau,
+    "ttHtoNoB": GenSelection.gen_selection_Htautau,
+    "WtoLNu": GenSelection.gen_selection_inclusive_taus,
+    "TTto2L2Nu": GenSelection.gen_selection_inclusive_taus,
+    "TTto4Q": GenSelection.gen_selection_inclusive_taus,
+    "TTtoLNu2Q": GenSelection.gen_selection_inclusive_taus,
 }
 
 logger = logging.getLogger(__name__)
@@ -111,6 +124,48 @@ class tautauSkimmer(SkimmerABC):
             "filterBits": "Bit",
         },
     }
+
+    # only these branches are written to the output
+    save_vars = [
+        # event info
+        "run",
+        "event",
+        "luminosityBlock",
+        "nPU",
+        "nPV",
+        "ht",
+        "nFatJets",
+        "nTaus",
+        "nElectrons",
+        "nMuons",
+        # MET
+        "METPt",
+        "METPhi",
+        # AK8 jets
+        "ak8FatJetPt",
+        "ak8FatJetEta",
+        "ak8FatJetPhi",
+        "ak8FatJetMass",
+        "ak8FatJetMsd",
+        "ak8FatJetMatchedGenJetPt",
+        "ak8FatJetParTXtauhtauhvsQCDTop",
+        "ak8FatJetParTXtauhtauhvsQCD",
+        "ak8FatJetParTXbbvsQCD",
+        "ak8FatJetParTmassResApplied",
+        "ak8FatJetParTmassVisApplied",
+        "ak8FatJetCAmsoftdrop",
+        "ak8FatJetSubleadingMETdPhi",
+        # taus
+        "TauPt",
+        "TauEta",
+        "TauPhi",
+        "Taucharge",
+        "TauDeepTauvsJet",
+        "TauDeepTauvsMu",
+        "TauDeepTauvsE",
+    ]
+    # plus every branch starting with these (triggers, weights and variations, gen info)
+    save_prefixes = ("HLT_", "weight", "Gen")
 
     # only applied if fatjet_bb_preselection is True
     preselection = {  # noqa: RUF012
@@ -455,11 +510,15 @@ class tautauSkimmer(SkimmerABC):
 
         # Leptons
         num_leptons = 2
-        veto_electrons, veto_etrigvars = objects.loose_electrons(events, events.Electron, year)
-        veto_muons, veto_mtrigvars = objects.loose_muons(events, events.Muon, year)
-        electrons, etrigvars = objects.good_electrons(events, events.Electron, year)
-        muons, mtrigvars = objects.good_muons(events, events.Muon, year)
-        taus, ttrigvars = objects.good_taus(events, events.Tau, year)
+        # Select on scale/smearing/TES-corrected leptons
+        electrons_corr, _ = get_electron_scale_smearing(events, events.Electron, year, isData)
+        muons_corr, _ = get_muon_scale_smearing(events, events.Muon, year, isData)
+        taus_corr, _ = get_tau_tes(events.Tau, year, isData=isData)
+        veto_electrons, veto_etrigvars = objects.loose_electrons(events, electrons_corr, year)
+        veto_muons, veto_mtrigvars = objects.loose_muons(events, muons_corr, year)
+        electrons, etrigvars = objects.good_electrons(events, electrons_corr, year)
+        muons, mtrigvars = objects.good_muons(events, muons_corr, year)
+        taus, ttrigvars = objects.good_taus(events, taus_corr, year)
         boostedtaus = objects.good_boostedtaus(events, events.boostedTau)
         
         # SubJets
@@ -482,14 +541,17 @@ class tautauSkimmer(SkimmerABC):
             events.Jet,
             year,
             isData,
-            jecs=utils.jecs,
+            jecs=None,
             fatjets=False,
             applyData=True,
             dataset=dataset,
             nano_version=self._nano_version,
         )
 
-        if JEC_loader.met_factory is not None:
+        # MET: PuppiMET for v15, matching bbtautauSkimmer
+        if self._nano_version == "v15":
+            met = events.PuppiMET
+        elif JEC_loader.met_factory is not None:
             met = JEC_loader.met_factory.build(events.MET, jets, {}) if isData else events.MET
         else:
             met = events.MET
@@ -508,7 +570,7 @@ class tautauSkimmer(SkimmerABC):
             fatjets,
             year,
             isData,
-            jecs=utils.jecs,
+            jecs=None,
             fatjets=True,
             applyData=True,
             dataset=dataset,
@@ -817,6 +879,18 @@ class tautauSkimmer(SkimmerABC):
         # # >=1 AK8 jets with mSD >= 40 GeV
         # cut_mass = np.sum(ak8FatJetVars["ak8FatJetMsd"] >= 40, axis=1) >= 1
         # add_selection("ak8_mass", cut_mass, *selection_args)
+
+        # |delta phi| between subleading (2nd-highest pT) AK8 jet and MET
+        fatjets_padded = ak.pad_none(fatjets, 2, axis=1)
+        subleading_fatjet_dphi_met = ak.fill_none(
+            fatjets_padded[:, 1].delta_phi(met), PAD_VAL
+        ).to_numpy()
+        skimmed_events["ak8FatJetSubleadingMETdPhi"] = subleading_fatjet_dphi_met
+        cut_subleading_dphi_met = (subleading_fatjet_dphi_met != PAD_VAL) & (
+            np.abs(subleading_fatjet_dphi_met) < 0.5
+        )
+        add_selection("ak8_subleading_met_dphi", cut_subleading_dphi_met, *selection_args)
+
         # Veto leptons
         add_selection(
              "0lep",
@@ -881,6 +955,7 @@ class tautauSkimmer(SkimmerABC):
         skimmed_events = {
             key: value.reshape(len(skimmed_events["weight"]), -1)[sel_all]
             for (key, value) in skimmed_events.items()
+            if key in self.save_vars or key.startswith(self.save_prefixes)
         }
 
         dataframe = self.to_pandas(skimmed_events)
@@ -908,7 +983,12 @@ class tautauSkimmer(SkimmerABC):
         weights = Weights(len(events), storeIndividual=True)
         weights.add("genweight", gen_weights)
 
-        add_pileup_weight(weights, year, events.Pileup.nPU.to_numpy(), dataset)
+        pileup_input = (
+            events.Pileup.nPU.to_numpy()
+            if "Pu60" in dataset or "Pu70" in dataset
+            else events.Pileup.nTrueInt.to_numpy()
+        )
+        add_pileup_weight_update(weights, year, pileup_input, dataset)
         add_ps_weight(weights, events.PSWeight)
 
         logger.debug("weights", extra=weights._weights.keys())

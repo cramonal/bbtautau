@@ -1,24 +1,33 @@
 {
-  #"TT": { "files_per_job": 40 },
-    #"QCD": { "files_per_job": 30, "batch_size": 5 },
-    #"diboson" : {"files_per_job" : 30},
-    #"HTauTau": {"files_per_job" : 30},
+  "TT":
+      {
+      "subsamples":
+        [
+          "TTto2L2Nu",
+          "TTto4Q",
+          "TTtoLNu2Q",
+          ],
+      "files_per_job":
+        {
+          "TTto2L2Nu": 20,
+          "TTto4Q": 20,
+          "TTtoLNu2Q": 5,
+          },
+      "chunksize": 10000,
+       },
+    "QCD": { "files_per_job": 20, "batch_size": 5, "chunksize": 10000 },
+    "diboson": { "files_per_job": 20, "chunksize": 10000 },
+    "HTauTau": { "files_per_job": 20, "chunksize": 10000 },
   "VJets":
       {
       "subsamples":
         [
-          #"DYto2Tau-2Jets_MLL-50_0J",
-          #"DYto2Tau-2Jets_MLL-50_1J",
-          #"DYto2Tau-2Jets_MLL-50_2J",
-          #"DYto2L-2Jets_MLL-50_0J",
-          #"DYto2L-2Jets_MLL-50_1J",
-          #"DYto2L-2Jets_MLL-50_2J",
-          #"DYto2E-2Jets_MLL-50_0J",
-          #"DYto2E-2Jets_MLL-50_1J",
-          #"DYto2E-2Jets_MLL-50_2J",
-          #"DYto2Mu-2Jets_MLL-50_0J",
-          #"DYto2Mu-2Jets_MLL-50_1J",
-          #"DYto2Mu-2Jets_MLL-50_2J",
+          "DYto2Tau-2Jets_MLL-50_0J",
+          "DYto2Tau-2Jets_MLL-50_1J",
+          "DYto2Tau-2Jets_MLL-50_2J",
+          "DYto2L-2Jets_MLL-50_0J",
+          "DYto2L-2Jets_MLL-50_1J",
+          "DYto2L-2Jets_MLL-50_2J",
           "Wto2Q-2Jets_PTQQ-100to200_1J",
           "Wto2Q-2Jets_PTQQ-100to200_2J",
           "Wto2Q-2Jets_PTQQ-200to400_1J",
@@ -73,10 +82,12 @@
           "Zto2Q-2Jets_PTQQ-600_1J": 100,
           "Zto2Q-2Jets_PTQQ-600_2J": 100,
       },
+      "files_per_job": 20,
       "batch_size": 10,
+      "chunksize": 10000,
        },
     #"Hbb": { "files_per_job": 40 },
-    # "JetMET": { "files_per_job": 20, "chunksize": 10000 },
+    "JetMET": { "files_per_job": 20, "chunksize": 10000 },
     #"EGamma": { "files_per_job": 20 },
     #"Muon": { "files_per_job": 20 },
     "Tau": { "files_per_job": 100 },
