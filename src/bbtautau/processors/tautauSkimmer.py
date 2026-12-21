@@ -37,7 +37,7 @@ from coffea import processor
 from coffea.analysis_tools import PackedSelection, Weights
 
 from bbtautau.HLTs import HLTs
-
+from .muon_corrections import correct_muons
 from . import GenSelection, objects
 
 # mapping samples to the appropriate function for doing gen-level selections
@@ -81,10 +81,12 @@ class tautauSkimmer(SkimmerABC):
             "pt": "Pt",
             "phi": "Phi",
         },
-        #"Lepton": {
-        #    **P4,
-        #  "charge": "charge",
-        #},
+        # electrons and muons, saved only in the ehad / mhad channels
+        "Lepton": {
+            **P4,
+            "charge": "charge",
+            "miniPFRelIso_all": "miniIso",
+        },
         "Tau": {
             **P4,
             "charge": "charge",
@@ -167,6 +169,12 @@ class tautauSkimmer(SkimmerABC):
     # plus every branch starting with these (triggers, weights and variations, gen info)
     save_prefixes = ("HLT_", "weight", "Gen")
 
+    # hadhad: 0 leptons; ehad / mhad: exactly one electron / muon inside an AK8 jet
+    channels = ("hadhad", "ehad", "mhad")
+
+    # dR(lepton, AK8 jet) for the lepton to count as inside the jet (ehad / mhad)
+    lepton_fatjet_dr = 0.8
+
     # only applied if fatjet_bb_preselection is True
     preselection = {  # noqa: RUF012
         # roughly, 85% signal efficiency, 2% QCD efficiency (pT: 250-400, mSD:0-250, mRegLegacy:40-250)
@@ -213,8 +221,14 @@ class tautauSkimmer(SkimmerABC):
         fatjet_pt_cut: float = None,
         fatjet_bb_preselection: bool = False,
         prescale_factor: int = None,
+        channel: str = "hadhad",
     ):
         super().__init__()
+
+        # fail here, before any jobs run, rather than skimming with no lepton cut
+        if channel not in self.channels:
+            raise ValueError(f"Invalid channel {channel!r}, choose from {self.channels}")
+        self._channel = channel
 
         self.XSECS = xsecs if xsecs is not None else {}  # in pb
         # HLT selection
@@ -454,12 +468,34 @@ class tautauSkimmer(SkimmerABC):
             **{f"CA_{var}": f"CA{var}" for var in ca_vars},
         }
 
+        # per-instance copies so the class-level lists stay untouched
+        self.save_vars = list(self.save_vars)
+        self.save_prefixes = tuple(self.save_prefixes)
+        if self._channel in ("ehad", "mhad"):
+            lep = "Electron" if self._channel == "ehad" else "Muon"
+            tag, word = ("et", "elec") if self._channel == "ehad" else ("mt", "muon")
+            self.save_vars += [
+                f"{lname}{key}"
+                for lname in ("Electron", "Muon")
+                for key in self.skim_vars["Lepton"].values()
+            ]
+            # dR between each AK8 jet and the closest selected-flavour lepton
+            self.save_vars.append("ak8FatJetLepdR")
+            # CA masses / flags for this channel, e.g. CAmass_et, CAone_elec_in_fatjet
+            self.save_vars += [
+                f"ak8FatJetCA{var}"
+                for var in ca_vars
+                if var.endswith(f"_{tag}") or f"_{tag}_" in var or word in var
+            ]
+            # lepton trigger-matching flags (e.g. ElectronTrigMatchEGamma)
+            self.save_prefixes += (f"{lep}TrigMatch",)
+
         # update fatjet pT cut
         if fatjet_pt_cut is not None:
             self.fatjet_selection["pt"] = fatjet_pt_cut
 
         logger.info(
-            f"Running skimmer with:\nsystematics {self._systematics}\nregion {self._region}\nfatjet pt cut {self.fatjet_selection['pt']}"
+            f"Running skimmer with:\nchannel {self._channel}\nsystematics {self._systematics}\nregion {self._region}\nfatjet pt cut {self.fatjet_selection['pt']}"
         )
 
     
@@ -512,7 +548,9 @@ class tautauSkimmer(SkimmerABC):
         num_leptons = 2
         # Select on scale/smearing/TES-corrected leptons
         electrons_corr, _ = get_electron_scale_smearing(events, events.Electron, year, isData)
-        muons_corr, _ = get_muon_scale_smearing(events, events.Muon, year, isData)
+        muons_corr = correct_muons(events.Muon, events, year, isData)
+        muons_corr["pt_raw"] = muons_corr.pt
+        muons_corr["pt"] = muons_corr.ptcorr
         taus_corr, _ = get_tau_tes(events.Tau, year, isData=isData)
         veto_electrons, veto_etrigvars = objects.loose_electrons(events, electrons_corr, year)
         veto_muons, veto_mtrigvars = objects.loose_muons(events, muons_corr, year)
@@ -634,14 +672,15 @@ class tautauSkimmer(SkimmerABC):
         logging.info(f"Passing gen selection: {np.sum(gen_selected)} / {len(events)}")
 
         # Lepton variables
-        #electronVars = {
-        #    f"Electron{key}": pad_val(electrons[var], num_leptons, axis=1)
-        #    for (var, key) in self.skim_vars["Lepton"].items()
-        #}
-        #muonVars = {
-        #    f"Muon{key}": pad_val(muons[var], num_leptons, axis=1)
-        #    for (var, key) in self.skim_vars["Lepton"].items()
-        #}
+        # good electrons / muons (only written out for ehad / mhad, see save_vars)
+        electronVars = {
+            f"Electron{key}": pad_val(electrons[var], num_leptons, axis=1)
+            for (var, key) in self.skim_vars["Lepton"].items()
+        }
+        muonVars = {
+            f"Muon{key}": pad_val(muons[var], num_leptons, axis=1)
+            for (var, key) in self.skim_vars["Lepton"].items()
+        }
         tauVars = {
             f"Tau{key}": pad_val(taus[var], num_leptons, axis=1)
             for (var, key) in self.skim_vars["Tau"].items()
@@ -650,7 +689,15 @@ class tautauSkimmer(SkimmerABC):
             f"BoostedTau{key}": pad_val(boostedtaus[var], num_leptons, axis=1)
             for (var, key) in self.skim_vars["BoostedTau"].items()
         }
-        leptonVars = { **tauVars, **boostedtauVars}
+        leptonVars = {**electronVars, **muonVars, **tauVars, **boostedtauVars}
+
+        # lepton-channel collections: the selected flavour and the other one
+        if self._channel == "ehad":
+            chan_leptons, other_leptons = electrons, muons
+            chan_veto, other_veto = veto_electrons, veto_muons
+        elif self._channel == "mhad":
+            chan_leptons, other_leptons = muons, electrons
+            chan_veto, other_veto = veto_muons, veto_electrons
 
         #Subjets
         subjetVars = {
@@ -700,6 +747,11 @@ class tautauSkimmer(SkimmerABC):
             f"ak8FatJet{key}": pad_val(fatjets[var], num_ak8_jets, axis=1)
             for (var, key) in fatjet_skimvars.items()
         }
+        if self._channel in ("ehad", "mhad"):
+            # dR from each AK8 jet to the closest selected-flavour lepton (PAD_VAL if none)
+            ak8FatJetVars["ak8FatJetLepdR"] = pad_val(
+                objects.fatjet_lepton_dr(fatjets, chan_leptons), num_ak8_jets, axis=1
+            )
         print("Jet vars", f"{time.time() - start:.2f}")
 
         # # JEC and JMSR
@@ -891,12 +943,32 @@ class tautauSkimmer(SkimmerABC):
         )
         add_selection("ak8_subleading_met_dphi", cut_subleading_dphi_met, *selection_args)
 
-        # Veto leptons
-        add_selection(
-             "0lep",
-             (ak.num(veto_electrons, axis=1) == 0) & (ak.num(veto_muons, axis=1) == 0),
-             *selection_args,
-        )
+        # Lepton selection / veto per channel
+        if self._channel == "hadhad":
+            add_selection(
+                "0lep",
+                (ak.num(veto_electrons, axis=1) == 0) & (ak.num(veto_muons, axis=1) == 0),
+                *selection_args,
+            )
+        elif self._channel in ("ehad", "mhad"):
+            # exactly one good lepton of the channel flavour, none of the other flavour
+            cut_1lep = (ak.num(chan_leptons, axis=1) == 1) & (ak.num(other_leptons, axis=1) == 0)
+            add_selection("1lep", cut_1lep, *selection_args)
+
+            # the lepton is inside a good AK8 jet (dR < 0.8)
+            cut_lep_in_fj = ak.any(
+                objects.leptons_in_fatjet(chan_leptons, fatjets, self.lepton_fatjet_dr), axis=1
+            )
+            add_selection("lep_in_fatjet", cut_lep_in_fj, *selection_args)
+
+            # no extra loose lepton: remove the selected lepton from the veto collection
+            # first (good leptons have no isolation, so it may or may not be in there)
+            extra_veto = objects.remove_overlap(chan_veto, chan_leptons)
+            cut_lep_veto = (ak.num(extra_veto, axis=1) == 0) & (ak.num(other_veto, axis=1) == 0)
+            add_selection("extra_lep_veto", cut_lep_veto, *selection_args)
+        else:
+            # unreachable: the channel is validated in __init__
+            raise ValueError(f"Invalid channel {self._channel!r}")
         # if self._region == "signal":
         #     # >=1 bb AK8 jets (ordered by TXbb) with TXbb > 0.8
         #     cut_txbb = (

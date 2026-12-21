@@ -42,10 +42,10 @@ def main(args):
         get_num_files=True,
     )
 
-    processor_args = f"--region {args.region}"
+    processor_args = f"--region {args.region} --channel {args.channel}"
     if args.fatjet_pt_cut is not None:
         processor_args += f" --fatjet-pt-cut {args.fatjet_pt_cut}"
-    if args.prescale_factor is not None:
+    if getattr(args, "prescale_factor", None) is not None:
         processor_args += f" --prescale-factor {args.prescale_factor}"
     processor_args += (
         " --fatjet-bb-preselection"

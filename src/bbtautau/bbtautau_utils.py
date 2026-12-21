@@ -47,3 +47,11 @@ def parse_common_run_args(parser):
         default=None,
         help="prescale factor for skimmer",
     )
+    parser.add_argument(
+       "--channel",
+        help="tautau channel: hadhad (0 leptons), ehad / mhad (1 electron / muon in an AK8 jet)",
+        default="hadhad",
+        choices=["hadhad", "ehad", "mhad"],
+        type=str,
+    )
+

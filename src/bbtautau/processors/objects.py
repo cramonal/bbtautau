@@ -207,7 +207,34 @@ Trigger quality bits in NanoAOD v12
 12 => 1e (PFJet),
 13 => 1e (Photon175_OR_Photon200) for Electron;
 """
-
+def leptons_in_fatjet(leptons, fatjets: FatJetArray, dr_max: float = 0.8):
+    """
+    Per-lepton mask: True if the lepton (electron or muon) is within ``dr_max``
+    of at least one AK8 jet. Shape [event][lepton].
+ 
+    Built from the lepton side so events with leptons but no fatjets give False
+    (not an empty list).
+    """
+    dr = leptons.metric_table(fatjets)  # [event][lepton][fatjet]
+    return ak.any(dr < dr_max, axis=2)
+ 
+ 
+def fatjet_lepton_dr(fatjets: FatJetArray, leptons):
+    """
+    Per-fatjet dR to the closest lepton. Shape [event][fatjet];
+    None where the event has no lepton (pad with pad_val before saving).
+    """
+    dr = fatjets.metric_table(leptons)  # [event][fatjet][lepton]
+    return ak.min(dr, axis=2)
+ 
+ 
+def remove_overlap(objs, ref, dr_min: float = 0.05):
+    """
+    Drop objects in ``objs`` within ``dr_min`` of any object in ``ref``.
+    Used to remove the selected lepton from the veto collection
+    (same physics object, so dR ~ 0).
+    """
+    return objs[ak.all(objs.metric_table(ref) > dr_min, axis=2)]
 
 def good_electrons(events, leptons: ElectronArray, year: str):
     # from https://indico.cern.ch/event/1495537/contributions/6355656/attachments/3012754/5312393/2025.02.11_Run3HHbbtautau_CMSweek.pdf
@@ -215,7 +242,7 @@ def good_electrons(events, leptons: ElectronArray, year: str):
 
     # baseline kinematic selection
     lsel = (
-        (leptons.cutBased_HEEP or leptons.cutBased >= 4)
+        (leptons.cutBased_HEEP | leptons.cutBased >= 4)
         & (leptons.pt > 24)
         & (abs(leptons.eta) < 2.5)
         & (abs(leptons.dz) < 0.2)

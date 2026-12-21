@@ -25,6 +25,7 @@ def get_processor(
     fatjet_pt_cut: float | None = None,
     fatjet_bb_preselection: bool | None = None,
     prescale_factor: int | None = None,
+    channel: str = "hadhad",
 ):
     # define processor
     if processor == "skimmer":
@@ -38,6 +39,7 @@ def get_processor(
             fatjet_pt_cut=fatjet_pt_cut,
             fatjet_bb_preselection=fatjet_bb_preselection,
             prescale_factor=prescale_factor,
+            channel=channel,
         )
 
 
@@ -50,6 +52,7 @@ def main(args):
         args.fatjet_pt_cut,
         args.fatjet_bb_preselection,
         args.prescale_factor,
+        args.channel,
     )
 
     save_parquet = {"skimmer": True}[args.processor]
